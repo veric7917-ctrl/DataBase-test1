@@ -33,11 +33,79 @@
       letter-spacing: -0.035em;
     }
 
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+      padding: 10px;
+      border: 1px solid #dfe4ee;
+      border-radius: 14px;
+      background: rgb(255 255 255 / 88%);
+      box-shadow: 0 8px 28px rgb(23 32 51 / 7%);
+      backdrop-filter: blur(12px);
+    }
+
+    .search {
+      position: relative;
+      flex: 1 1 260px;
+    }
+
+    .search::before {
+      content: "⌕";
+      position: absolute;
+      top: 50%;
+      left: 13px;
+      color: #64748b;
+      font-size: 21px;
+      line-height: 1;
+      transform: translateY(-52%) rotate(-20deg);
+      pointer-events: none;
+    }
+
+    input,
+    select {
+      height: 42px;
+      border: 1px solid #d8deea;
+      border-radius: 10px;
+      color: #172033;
+      background: #f8fafc;
+      font: inherit;
+      outline: none;
+      transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+    }
+
+    input {
+      width: 100%;
+      padding: 0 14px 0 40px;
+    }
+
+    select { padding: 0 34px 0 12px; cursor: pointer; }
+
+    input:focus,
+    select:focus {
+      border-color: #2563eb;
+      background: #fff;
+      box-shadow: 0 0 0 3px rgb(37 99 235 / 12%);
+    }
+
+    .row-count {
+      flex: 0 0 auto;
+      padding: 7px 11px;
+      border-radius: 999px;
+      color: #475569;
+      background: #eef2f8;
+      font-size: 13px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+
     button {
-      margin: 0 0 18px;
+      flex: 0 0 auto;
       border: 0;
       border-radius: 10px;
-      padding: 11px 18px;
+      height: 42px;
+      padding: 0 18px;
       color: #fff;
       background: #2563eb;
       font: inherit;
@@ -65,12 +133,12 @@
     }
 
     .table-wrap {
-      max-height: calc(100vh - 150px);
+      max-height: calc(100vh - 168px);
       overflow: auto;
       border: 1px solid #dfe4ee;
       border-radius: 14px;
       background: #fff;
-      box-shadow: 0 12px 36px rgb(23 32 51 / 8%);
+      box-shadow: 0 18px 50px rgb(23 32 51 / 10%);
     }
 
     table {
@@ -96,16 +164,26 @@
       position: sticky;
       top: 0;
       z-index: 1;
-      color: #334155;
-      background: #eef2f8;
+      color: #f8fafc;
+      background: #1e293b;
       font-weight: 700;
-      box-shadow: 0 1px 0 #dfe4ee;
+      box-shadow: 0 1px 0 #0f172a;
+      white-space: nowrap;
     }
+
+    th.sortable { cursor: pointer; user-select: none; }
+    th.sortable:hover { background: #29364b; }
+    th.sortable::after { content: "↕"; margin-left: 8px; color: #94a3b8; font-size: 12px; }
+    th.sort-asc::after { content: "↑"; color: #93c5fd; }
+    th.sort-desc::after { content: "↓"; color: #93c5fd; }
 
     tr:nth-child(even) td { background: #fafbfe; }
     tr:hover td { background: #f2f6ff; }
     th:last-child, td:last-child { border-right: 0; }
     tbody tr:last-child td { border-bottom: 0; }
+
+    table.compact th,
+    table.compact td { padding-top: 7px; padding-bottom: 7px; }
 
     td.message {
       min-width: 0;
@@ -123,14 +201,28 @@
     @media (max-width: 640px) {
       body { padding: 20px 14px; }
       h1 { margin-bottom: 16px; }
-      .table-wrap { max-height: calc(100vh - 126px); border-radius: 10px; }
+      .toolbar { flex-wrap: wrap; padding: 8px; }
+      .search { flex-basis: 100%; }
+      .row-count { margin-right: auto; }
+      select { max-width: 130px; }
+      .table-wrap { max-height: calc(100vh - 190px); border-radius: 10px; }
       th, td { min-width: 120px; padding: 10px 12px; }
     }
   </style>
 </head>
 <body>
   <h1>Трекер</h1>
-  <button id="refresh" type="button">Обновить</button>
+  <div class="toolbar" role="toolbar" aria-label="Инструменты таблицы">
+    <label class="search">
+      <input id="search" type="search" placeholder="Поиск по таблице…" aria-label="Поиск по таблице">
+    </label>
+    <span class="row-count" id="row-count">0 строк</span>
+    <select id="density" aria-label="Плотность таблицы">
+      <option value="normal">Обычно</option>
+      <option value="compact">Компактно</option>
+    </select>
+    <button id="refresh" type="button">Обновить</button>
+  </div>
   <div class="table-wrap">
     <table id="tracker" aria-live="polite">
       <thead></thead>
@@ -146,11 +238,18 @@
       const downloadApi = "https://cloud-api.yandex.net/v1/disk/public/resources/download";
       const button = document.getElementById("refresh");
       const table = document.getElementById("tracker");
+      const search = document.getElementById("search");
+      const density = document.getElementById("density");
+      const rowCount = document.getElementById("row-count");
       const thead = table.tHead;
       const tbody = table.tBodies[0];
       let requestId = 0;
       let iframeReady = false;
       let queuedRequest = null;
+      let headers = [];
+      let dataRows = [];
+      let sortColumn = -1;
+      let sortDirection = 1;
 
       const frame = document.createElement("iframe");
       frame.setAttribute("sandbox", "allow-scripts");
@@ -188,11 +287,54 @@
         cell.textContent = message;
         row.appendChild(cell);
         tbody.replaceChildren(row);
+        rowCount.textContent = "0 строк";
+      }
+
+      function formatRowCount(shown, total) {
+        rowCount.textContent = shown === total ? `${total} строк` : `${shown} из ${total}`;
+      }
+
+      function renderRows() {
+        const query = search.value.trim().toLocaleLowerCase("ru");
+        let visibleRows = query
+          ? dataRows.filter((row) => row.some((value) => String(value).toLocaleLowerCase("ru").includes(query)))
+          : [...dataRows];
+
+        if (sortColumn >= 0) {
+          visibleRows.sort((a, b) => String(a[sortColumn] ?? "").localeCompare(
+            String(b[sortColumn] ?? ""), "ru", { numeric: true, sensitivity: "base" }
+          ) * sortDirection);
+        }
+
+        const fragment = document.createDocumentFragment();
+        visibleRows.forEach((sourceRow) => {
+          const row = document.createElement("tr");
+          headers.forEach((_, index) => {
+            const cell = document.createElement("td");
+            cell.textContent = String(sourceRow[index] ?? "");
+            row.appendChild(cell);
+          });
+          fragment.appendChild(row);
+        });
+
+        if (!visibleRows.length) {
+          const row = document.createElement("tr");
+          const cell = document.createElement("td");
+          cell.className = "message";
+          cell.colSpan = Math.max(headers.length, 1);
+          cell.textContent = query ? "По вашему запросу ничего не найдено" : "В таблице нет строк с данными";
+          row.appendChild(cell);
+          fragment.appendChild(row);
+        }
+        tbody.replaceChildren(fragment);
+        formatRowCount(visibleRows.length, dataRows.length);
       }
 
       function requestExcel() {
         const id = ++requestId;
         button.disabled = true;
+        headers = [];
+        dataRows = [];
         showMessage("Загрузка данных…");
         const message = { type: "load-excel", requestId: id, publicKey, downloadApi };
         if (iframeReady) frame.contentWindow.postMessage(message, "*");
@@ -217,37 +359,29 @@
           blankrows: true
         });
 
-        const headers = Array.from({ length: columnCount }, (_, index) => rows[0]?.[index] ?? "");
+        headers = Array.from({ length: columnCount }, (_, index) => rows[0]?.[index] ?? "");
+        dataRows = rows.slice(1).map((row) => Array.from({ length: columnCount }, (_, index) => row?.[index] ?? ""));
+        sortColumn = -1;
+        sortDirection = 1;
         const headRow = document.createElement("tr");
-        headers.forEach((value) => {
+        headers.forEach((value, index) => {
           const th = document.createElement("th");
           th.scope = "col";
+          th.className = "sortable";
           th.textContent = String(value);
+          th.addEventListener("click", () => {
+            if (sortColumn === index) sortDirection *= -1;
+            else { sortColumn = index; sortDirection = 1; }
+            [...headRow.cells].forEach((cell, cellIndex) => {
+              cell.classList.toggle("sort-asc", cellIndex === sortColumn && sortDirection === 1);
+              cell.classList.toggle("sort-desc", cellIndex === sortColumn && sortDirection === -1);
+            });
+            renderRows();
+          });
           headRow.appendChild(th);
         });
         thead.replaceChildren(headRow);
-
-        const fragment = document.createDocumentFragment();
-        rows.slice(1).forEach((sourceRow) => {
-          const row = document.createElement("tr");
-          for (let index = 0; index < columnCount; index += 1) {
-            const cell = document.createElement("td");
-            cell.textContent = String(sourceRow?.[index] ?? "");
-            row.appendChild(cell);
-          }
-          fragment.appendChild(row);
-        });
-
-        if (!fragment.childNodes.length) {
-          const row = document.createElement("tr");
-          const cell = document.createElement("td");
-          cell.className = "message";
-          cell.colSpan = columnCount;
-          cell.textContent = "В таблице нет строк с данными";
-          row.appendChild(cell);
-          fragment.appendChild(row);
-        }
-        tbody.replaceChildren(fragment);
+        renderRows();
       }
 
       addEventListener("message", (event) => {
@@ -280,6 +414,8 @@
       });
 
       button.addEventListener("click", requestExcel);
+      search.addEventListener("input", renderRows);
+      density.addEventListener("change", () => table.classList.toggle("compact", density.value === "compact"));
       addEventListener("load", requestExcel, { once: true });
     })();
   </script>
